@@ -1,44 +1,97 @@
 
-name: Build OBLIVION RenderCore
+package dev.oblivion.rendercore;
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [ "main" ]
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.CloudRenderMode;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.option.ParticlesMode;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.text.Text;
+import org.lwjgl.glfw.GLFW;
 
-permissions:
-  contents: read
+public final class RenderCoreClient implements ClientModInitializer {
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+    private static KeyBinding toggleKey;
+    private static boolean optimized = false;
 
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+    private static Boolean oldShadows;
+    private static Integer oldBiomeBlend;
+    private static Double oldEntityDistance;
+    private static ParticlesMode oldParticles;
+    private static CloudRenderMode oldClouds;
 
-      - name: Extract source project
-        run: |
-          unzip -o OblivionRenderCore-1.0.0-source.zip -d source
-          ls -R source
+    @Override
+    public void onInitializeClient() {
 
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
+        toggleKey = KeyBindingHelper.registerKeyBinding(
+            new KeyBinding(
+                "key.oblivion_rendercore.toggle",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_O,
+                "category.oblivion_rendercore"
+            )
+        );
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (toggleKey.wasPressed()) {
 
-      - name: Build mod
-        working-directory: source/OblivionRenderCore-1.0.0
-        run: gradle build --no-daemon
+                if (client.player == null) continue;
 
-      - name: Upload JAR
-        uses: actions/upload-artifact@v4
-        with:
-          name: OBLIVION-RenderCore-JAR
-          path: source/OblivionRenderCore-1.0.0/build/libs/*.jar
-          if-no-files-found: error
+                if (!optimized) {
+                    saveOriginal(client);
+                    applyPerformancePreset(client);
+                    optimized = true;
+
+                    client.player.sendMessage(
+                        Text.literal("[RenderCore] Performance preset enabled."),
+                        true
+                    );
+
+                } else {
+                    restoreOriginal(client);
+                    optimized = false;
+
+                    client.player.sendMessage(
+                        Text.literal("[RenderCore] Original settings restored."),
+                        true
+                    );
+                }
+            }
+        });
+    }
+
+    private static void saveOriginal(MinecraftClient client) {
+        var options = client.options;
+
+        oldShadows = options.getEntityShadows().getValue();
+        oldBiomeBlend = options.getBiomeBlendRadius().getValue();
+        oldEntityDistance = options.getEntityDistanceScaling().getValue();
+        oldParticles = options.getParticles().getValue();
+        oldClouds = options.getCloudRenderMode().getValue();
+    }
+
+    private static void applyPerformancePreset(MinecraftClient client) {
+        var options = client.options;
+
+        options.getEntityShadows().setValue(false);
+        options.getBiomeBlendRadius().setValue(0);
+        options.getEntityDistanceScaling().setValue(0.5);
+        options.getParticles().setValue(ParticlesMode.MINIMAL);
+        options.getCloudRenderMode().setValue(CloudRenderMode.OFF);
+    }
+
+    private static void restoreOriginal(MinecraftClient client) {
+        var options = client.options;
+
+        if (oldShadows == null) return;
+
+        options.getEntityShadows().setValue(oldShadows);
+        options.getBiomeBlendRadius().setValue(oldBiomeBlend);
+        options.getEntityDistanceScaling().setValue(oldEntityDistance);
+        options.getParticles().setValue(oldParticles);
+        options.getCloudRenderMode().setValue(oldClouds);
+    }
+}
